@@ -8,6 +8,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from .demo import synthetic_motion, synthetic_scan
+from .materials import MaterialEvaluation, SurfaceFeatures
 from .pipeline import PerceptionPipeline, PipelineConfig, ProcessedScan
 from .tracking import ConstantVelocityKalmanFilter, TrackEstimate
 
@@ -149,3 +150,102 @@ def create_demo_figure(output: str | Path) -> dict[str, float | int]:
         "measurement_rmse_mm": float(np.sqrt(np.mean(np.square(measurement_errors)))),
         "tracking_rmse_mm": float(np.sqrt(np.mean(np.square(tracking_errors)))),
     }
+
+
+def create_material_study_figure(
+    features: list[SurfaceFeatures],
+    evaluation: MaterialEvaluation,
+    output: str | Path,
+) -> None:
+    """Visualize measured surface responses and distance-held-out evaluation."""
+    figure, axes = plt.subplots(2, 2, figsize=(12, 9))
+    materials = list(evaluation.labels)
+    standoffs = sorted({item.standoff_cm for item in features})
+    colors = dict(zip(materials, ["#4c78a8", "#f58518", "#54a24b"], strict=False))
+
+    for material in materials:
+        means_return = []
+        means_spread = []
+        for standoff in standoffs:
+            group = [
+                item
+                for item in features
+                if item.material == material and item.standoff_cm == standoff
+            ]
+            means_return.append(np.mean([item.return_rate for item in group]))
+            means_spread.append(np.mean([item.standard_deviation_mm for item in group]))
+        axes[0, 0].plot(
+            standoffs,
+            means_return,
+            marker="o",
+            linewidth=2,
+            color=colors[material],
+            label=material,
+        )
+        axes[0, 1].plot(
+            standoffs,
+            means_spread,
+            marker="o",
+            linewidth=2,
+            color=colors[material],
+            label=material,
+        )
+
+    axes[0, 0].set(
+        title="Valid return rate",
+        xlabel="target standoff (cm)",
+        ylabel="fraction of forward returns",
+        ylim=(0.75, 1.02),
+    )
+    axes[0, 1].set(
+        title="Range variation",
+        xlabel="target standoff (cm)",
+        ylabel="mean standard deviation (mm)",
+    )
+    axes[0, 0].legend()
+    axes[0, 1].legend()
+
+    fold_names = [f"hold out\n{fold.held_out_standoff_cm} cm" for fold in evaluation.folds]
+    fold_accuracy = [fold.accuracy for fold in evaluation.folds]
+    axes[1, 0].bar(fold_names, fold_accuracy, color="#4c78a8")
+    axes[1, 0].axhline(
+        evaluation.majority_baseline,
+        color="#e4572e",
+        linestyle="--",
+        label=f"majority baseline ({evaluation.majority_baseline:.1%})",
+    )
+    axes[1, 0].set(
+        title=f"Cross-distance accuracy: {evaluation.accuracy:.1%}",
+        ylabel="accuracy",
+        ylim=(0, 1),
+    )
+    axes[1, 0].legend()
+
+    image = axes[1, 1].imshow(evaluation.confusion, cmap="Blues")
+    for row in range(len(materials)):
+        for column in range(len(materials)):
+            axes[1, 1].text(
+                column,
+                row,
+                int(evaluation.confusion[row, column]),
+                ha="center",
+                va="center",
+            )
+    axes[1, 1].set(
+        title="Held-out-distance confusion matrix",
+        xlabel="predicted material",
+        ylabel="actual material",
+        xticks=range(len(materials)),
+        yticks=range(len(materials)),
+        xticklabels=materials,
+        yticklabels=materials,
+    )
+    figure.colorbar(image, ax=axes[1, 1], fraction=0.046, pad=0.04)
+
+    for axis in axes.flat:
+        axis.grid(alpha=0.2)
+    figure.suptitle(
+        "Can distance-only YDLIDAR X2 measurements distinguish surface material?",
+        fontsize=15,
+    )
+    _finish_figure(figure, output)

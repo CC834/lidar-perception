@@ -8,17 +8,31 @@ from pathlib import Path
 import numpy as np
 
 from .io import load_detection_frames, load_points, select_nearest
+from .materials import evaluate_material_classifier, load_material_experiments
 from .pipeline import PerceptionPipeline, PipelineConfig
 from .tracking import ConstantVelocityKalmanFilter
-from .visualization import create_demo_figure, plot_processed_scan, plot_track
+from .visualization import (
+    create_demo_figure,
+    create_material_study_figure,
+    plot_processed_scan,
+    plot_track,
+)
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="2D LIDAR perception pipeline")
+    parser = argparse.ArgumentParser(
+        description="Surface-response experiments and 2D LIDAR perception"
+    )
     commands = parser.add_subparsers(dest="command", required=True)
 
     demo = commands.add_parser("demo", help="run the hardware-free portfolio demo")
     demo.add_argument("--output", type=Path, default=Path("pipeline-demo.png"))
+
+    materials = commands.add_parser(
+        "materials", help="evaluate the recorded surface-material experiments"
+    )
+    materials.add_argument("--data", type=Path, default=Path("data/materials"))
+    materials.add_argument("--output", type=Path, default=Path("material-study.png"))
 
     scan = commands.add_parser("scan", help="filter and cluster a captured point cloud")
     scan.add_argument("input", type=Path)
@@ -44,6 +58,18 @@ def main(argv: list[str] | None = None) -> int:
             f"{metrics['raw_points']} raw -> {metrics['filtered_points']} filtered, "
             f"{metrics['clusters']} clusters, tracking RMSE "
             f"{metrics['tracking_rmse_mm']:.1f} mm"
+        )
+        return 0
+
+    if args.command == "materials":
+        features = load_material_experiments(args.data)
+        evaluation = evaluate_material_classifier(features)
+        create_material_study_figure(features, evaluation, args.output)
+        print(f"Saved material study to {args.output}")
+        print(
+            f"{evaluation.samples} rotations, cross-distance accuracy "
+            f"{evaluation.accuracy:.1%}, majority baseline "
+            f"{evaluation.majority_baseline:.1%}"
         )
         return 0
 
@@ -83,4 +109,3 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

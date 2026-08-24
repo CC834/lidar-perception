@@ -1,27 +1,67 @@
-# 2D LIDAR Perception and Object Tracking
+# Exploring Surface Material Detection with a Low-Cost 2D LIDAR
 
-A reproducible Python pipeline that turns 360-degree LIDAR returns into tracked object positions.
-It combines range and angle filtering, DBSCAN clustering, nearest-target selection, and a
-constant-velocity Kalman filter that continues predicting through missing measurements.
+Can a distance-only LIDAR distinguish cardboard, clothing, and glass?
 
-![Filtering, clustering, and tracking pipeline](docs/images/pipeline-demo.png)
+This project started from my curiosity about how different surfaces affect a low-cost YDLIDAR X2.
+I recorded repeated scans of three materials at several distances, measured their return behavior,
+and tested whether a classifier trained at some distances could recognize materials at a distance it
+had never seen.
 
-This repository is a clean consolidation of two earlier sensor-processing prototypes. The original
-lab scripts have been rewritten as reusable modules, the Kalman observation model has been
-corrected, and a hardware-free demo is included so the result can be evaluated without a sensor.
+![Surface-response measurements and evaluation](docs/images/material-study.png)
 
-## Highlights
+The result is promising but not conclusive: **57.5% cross-distance accuracy across 308 rotations**,
+compared with a **33.4% majority-class baseline**. Glass produced the clearest signature. Cardboard
+and clothing were frequently confused.
 
-- Converts polar LIDAR measurements into Cartesian millimetres.
-- Filters invalid, out-of-range, out-of-angle, and recorded background returns.
-- Detects objects with configurable DBSCAN parameters.
-- Selects the closest cluster as a target.
-- Tracks `[x, y, vx, vy]` while observing only `[x, y]`.
-- Predicts target motion when observations are missing.
-- Reads both legacy project formats and the normalized dataset format.
-- Keeps live hardware integration behind a small, replaceable driver interface.
+## Why this is a difficult problem
 
-## Quick start
+The YDLIDAR X2 reports angle and distance, but it does **not** provide a return-intensity channel,
+according to the
+[official YDLIDAR SDK model table](https://github.com/YDLIDAR/YDLidar-SDK/blob/master/doc/YDLIDAR_SDK_API_for_Developers.md#table-list---models).
+That means the project cannot measure reflectivity directly. Instead, it investigates indirect
+surface-response signals:
+
+- fraction of valid returns;
+- range standard deviation and interquartile range;
+- median absolute deviation;
+- adjacent-sample jitter; and
+- frequency of large range discontinuities.
+
+Absolute median range is deliberately excluded from classification so the model cannot simply learn
+that a material happened to be placed at a particular distance.
+
+## Experiment
+
+The included dataset contains repeated forward-facing rotations for:
+
+| Material | Nominal standoffs |
+| --- | --- |
+| Cardboard | 24 cm, 50 cm, 100 cm |
+| Clothing | 24 cm, 50 cm, 100 cm |
+| Glass | 24 cm, 50 cm, 100 cm |
+
+Evaluation uses leave-one-distance-out validation:
+
+1. Train on two standoff distances.
+2. Test on every rotation from the unseen third distance.
+3. Repeat for 24, 50, and 100 cm.
+4. Combine the held-out predictions into one confusion matrix.
+
+| Held-out distance | Accuracy |
+| --- | ---: |
+| 24 cm | 63.7% |
+| 50 cm | 57.3% |
+| 100 cm | 51.5% |
+| **Combined** | **57.5%** |
+
+Glass was classified correctly in 99 of 102 held-out rotations. Most remaining errors were confusion
+between cardboard and clothing.
+
+These measurements come from one setup and a small number of physical material samples. The result
+is evidence that useful surface-dependent behavior exists in this setup—not evidence of a
+production-ready material detector.
+
+## Run the study
 
 Python 3.10 or newer is required.
 
@@ -29,68 +69,73 @@ Python 3.10 or newer is required.
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -e '.[dev]'
-lidar-perception demo --output docs/images/pipeline-demo.png
+
+lidar-perception materials \
+  --data data/materials \
+  --output docs/images/material-study.png
+
 pytest
 ```
 
-The demo is deterministic and does not require hardware. It currently processes 193 simulated raw
-returns into 176 range-valid points and three clusters, then tracks a moving target through four
-deliberately dropped observations. On the fixed demo seed, tracking RMSE is 14.7 mm.
+Expected summary:
 
-## Commands
+```text
+308 rotations, cross-distance accuracy 57.5%, majority baseline 33.4%
+```
 
-Run the complete portfolio demo:
+The analysis is deterministic: the classifier has a fixed random seed, and the tests operate on the
+checked-in captures.
+
+## Perception and tracking extension
+
+I also used the same sensor pipeline to explore spatial perception: invalid-return filtering,
+DBSCAN object detection, nearest-target selection, and constant-velocity Kalman tracking through
+missing observations.
+
+![Filtering, clustering, and tracking pipeline](docs/images/pipeline-demo.png)
+
+Run the hardware-free pipeline demo:
 
 ```bash
 lidar-perception demo --output pipeline-demo.png
 ```
 
-Filter and cluster a captured JSON point cloud or one of the old text logs:
+Or process an archived JSON point cloud or legacy text capture:
 
 ```bash
-lidar-perception scan path/to/scan.json --max-distance 1500 --eps 80 --output scan.png
+lidar-perception scan path/to/scan.json \
+  --max-distance 1500 \
+  --eps 80 \
+  --output scan.png
 ```
 
-Track the nearest detection in the included recorded dataset, optionally simulating every fourth
-observation as missing:
+The tracker estimates `[x, y, vx, vy]` while measuring only `[x, y]`. Velocity is inferred from
+successive positions rather than incorrectly treated as a measured zero. It can therefore continue
+predicting during short measurement dropouts.
 
-```bash
-lidar-perception track data/sample_track.json --drop-every 4 --output track.png
-```
-
-## Design
+## Project structure
 
 ```text
-sensor or captured file
-        |
-        v
-polar-to-Cartesian conversion
-        |
-        v
-range / angle / background filtering
-        |
-        v
-DBSCAN clustering --> cluster centroids --> nearest-target selection
-                                               |
-                                               v
-                               constant-velocity Kalman filter
-                                               |
-                                               v
-                                  visualization / dataset output
-```
-
-The tracker uses a four-dimensional state vector but a two-dimensional measurement matrix. This is
-important: velocity is inferred from successive positions rather than incorrectly supplied as a
-zero-valued measurement. Covariance is updated using the numerically stable Joseph form.
-
-## Repository layout
-
-```text
-src/lidar_perception/   filtering, clustering, tracking, I/O, and CLI modules
+data/materials/         raw cardboard, clothing, and glass captures
+src/lidar_perception/   material analysis and perception pipeline
 examples/               hardware-free and optional live examples
-data/                   small recorded centroid sequence from the original project
 tests/                  deterministic unit and integration tests
-docs/images/            generated portfolio-ready results
+docs/images/            generated study and portfolio figures
+```
+
+The material-analysis path is:
+
+```text
+legacy scan logs
+      |
+      v
+split into rotations --> select forward region --> reject invalid returns
+                                                   |
+                                                   v
+                                    extract response statistics
+                                                   |
+                                                   v
+                              distance-held-out classification
 ```
 
 ## Live sensor use
@@ -103,23 +148,26 @@ python -m pip install -e '.[live]'
 python examples/live_demo.py --port /dev/ttyUSB0 --driver-module ydlidar_x2
 ```
 
-The driver from the earlier repository is not included because it had no explicit license. Install
-a licensed compatible driver separately or supply your own adapter. See
-[the project origins](docs/ORIGINS.md) for the migration and attribution notes.
+The driver from the earlier experiment is not included because it had no explicit license. Install
+a licensed compatible driver separately or supply an adapter. See
+[the project origins](docs/ORIGINS.md) for migration and attribution notes.
 
-## Current limitations
+## What I would explore next
 
-- Nearest-centroid selection tracks one object and does not perform multi-object association.
-- DBSCAN parameters are fixed per run rather than adapted to range-dependent point density.
-- Live behavior must be validated against the exact sensor driver and serial environment in use.
-- The bundled motion demo is synthetic; `data/sample_track.json` is the included recorded dataset.
+- Collect several independent sessions and multiple samples of each material.
+- Randomize material order and position to reduce environmental confounding.
+- Add incidence angle, ambient light, color, and surface finish as controlled variables.
+- Compare the X2 against a sensor that exposes calibrated return intensity.
+- Evaluate nested group validation by both distance and physical sample.
+- Add an explicit unknown-material class and calibrated confidence thresholds.
 
 ## Portfolio summary
 
-Built a tested 2D LIDAR perception pipeline that filters sensor noise, detects objects with DBSCAN,
-and tracks targets through missing measurements using a position-observed constant-velocity Kalman
-filter. Refactored two experimental repositories into a documented Python package with offline and
-live execution paths.
+Designed and evaluated an exploratory surface-material classifier for a distance-only YDLIDAR X2.
+Collected 308 scan rotations across cardboard, clothing, and glass at three distances; engineered
+return-stability features; and measured 57.5% leave-one-distance-out accuracy against a 33.4%
+baseline. Extended the work into a tested perception pipeline using DBSCAN clustering and Kalman
+tracking through missing observations.
 
 ## License
 

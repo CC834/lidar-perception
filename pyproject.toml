@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lidar-perception"
-version = "1.0.0"
-description = "A reproducible 2D LIDAR filtering, clustering, and tracking pipeline"
+version = "1.1.0"
+description = "Exploring surface material detection with a distance-only 2D LIDAR"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
@@ -36,4 +36,3 @@ target-version = "py310"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
-
