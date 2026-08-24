@@ -8,12 +8,19 @@ from pathlib import Path
 import numpy as np
 
 from .io import load_detection_frames, load_points, select_nearest
-from .materials import evaluate_material_classifier, load_material_experiments
+from .materials import (
+    evaluate_distance_generalization,
+    evaluate_feature_ablation,
+    evaluate_material_classifier,
+    load_material_experiments,
+)
 from .pipeline import PerceptionPipeline, PipelineConfig
 from .tracking import ConstantVelocityKalmanFilter
 from .visualization import (
     create_demo_figure,
+    create_material_replay,
     create_material_study_figure,
+    create_model_diagnostics_figure,
     plot_processed_scan,
     plot_track,
 )
@@ -33,6 +40,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     materials.add_argument("--data", type=Path, default=Path("data/materials"))
     materials.add_argument("--output", type=Path, default=Path("material-study.png"))
+
+    report = commands.add_parser(
+        "report", help="regenerate the complete hardware-free material report"
+    )
+    report.add_argument("--data", type=Path, default=Path("data/materials"))
+    report.add_argument("--output-dir", type=Path, default=Path("docs/images"))
 
     scan = commands.add_parser("scan", help="filter and cluster a captured point cloud")
     scan.add_argument("input", type=Path)
@@ -70,6 +83,34 @@ def main(argv: list[str] | None = None) -> int:
             f"{evaluation.samples} rotations, cross-distance accuracy "
             f"{evaluation.accuracy:.1%}, majority baseline "
             f"{evaluation.majority_baseline:.1%}"
+        )
+        return 0
+
+    if args.command == "report":
+        features = load_material_experiments(args.data)
+        evaluation = evaluate_material_classifier(features)
+        ablations = evaluate_feature_ablation(features)
+        generalization = evaluate_distance_generalization(features)
+        args.output_dir.mkdir(parents=True, exist_ok=True)
+        create_material_study_figure(
+            features,
+            evaluation,
+            args.output_dir / "material-study.png",
+        )
+        create_model_diagnostics_figure(
+            ablations,
+            generalization,
+            evaluation.accuracy,
+            args.output_dir / "model-diagnostics.png",
+        )
+        create_material_replay(
+            evaluation,
+            args.data,
+            args.output_dir / "material-replay.gif",
+        )
+        print(
+            f"Generated report in {args.output_dir}: {evaluation.samples} rotations, "
+            f"{evaluation.accuracy:.1%} cross-distance accuracy"
         )
         return 0
 

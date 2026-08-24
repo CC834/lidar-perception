@@ -11,6 +11,15 @@ from numpy.typing import NDArray
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import confusion_matrix
 
+CLASSIFICATION_FEATURE_NAMES = (
+    "return rate",
+    "range standard deviation",
+    "interquartile range",
+    "median absolute deviation",
+    "adjacent jitter",
+    "discontinuity rate",
+)
+
 
 @dataclass(frozen=True)
 class PolarReturn:
@@ -53,6 +62,13 @@ class FoldResult:
 
 
 @dataclass(frozen=True)
+class MaterialPrediction:
+    sample: SurfaceFeatures
+    predicted_material: str
+    scores: tuple[float, ...]
+
+
+@dataclass(frozen=True)
 class MaterialEvaluation:
     labels: tuple[str, ...]
     folds: tuple[FoldResult, ...]
@@ -60,6 +76,20 @@ class MaterialEvaluation:
     majority_baseline: float
     confusion: NDArray[np.int64]
     samples: int
+    predictions: tuple[MaterialPrediction, ...]
+
+
+@dataclass(frozen=True)
+class AblationResult:
+    removed_feature: str
+    accuracy: float
+    change_from_full: float
+
+
+@dataclass(frozen=True)
+class DistanceGeneralization:
+    standoffs_cm: tuple[int, ...]
+    accuracy: NDArray[np.float64]
 
 
 _POLAR_RETURN = re.compile(
@@ -167,6 +197,8 @@ def evaluate_material_classifier(
     features: list[SurfaceFeatures],
     *,
     random_state: int = 42,
+    n_estimators: int = 300,
+    feature_indices: tuple[int, ...] | None = None,
 ) -> MaterialEvaluation:
     """Evaluate generalization by holding out every measurement distance in turn."""
     labels = tuple(sorted({item.material for item in features}))
@@ -175,16 +207,19 @@ def evaluate_material_classifier(
         raise ValueError("evaluation requires multiple materials and standoff distances")
 
     matrix = np.asarray([item.classification_vector() for item in features], dtype=float)
+    if feature_indices is not None:
+        matrix = matrix[:, feature_indices]
     targets = np.asarray([item.material for item in features])
     groups = np.asarray([item.standoff_cm for item in features])
     predictions = np.empty(len(features), dtype=object)
+    scores = np.zeros((len(features), len(labels)), dtype=float)
     folds = []
 
     for held_out in standoffs:
         training = groups != held_out
         testing = groups == held_out
         classifier = RandomForestClassifier(
-            n_estimators=300,
+            n_estimators=n_estimators,
             max_depth=6,
             min_samples_leaf=3,
             class_weight="balanced",
@@ -192,6 +227,9 @@ def evaluate_material_classifier(
         )
         classifier.fit(matrix[training], targets[training])
         predictions[testing] = classifier.predict(matrix[testing])
+        fold_scores = classifier.predict_proba(matrix[testing])
+        for class_index, label in enumerate(classifier.classes_):
+            scores[testing, labels.index(label)] = fold_scores[:, class_index]
         folds.append(
             FoldResult(
                 held_out_standoff_cm=held_out,
@@ -208,5 +246,81 @@ def evaluate_material_classifier(
         majority_baseline=max(counts) / len(targets),
         confusion=confusion_matrix(targets, predictions, labels=list(labels)),
         samples=len(features),
+        predictions=tuple(
+            MaterialPrediction(
+                sample=sample,
+                predicted_material=str(prediction),
+                scores=tuple(map(float, sample_scores)),
+            )
+            for sample, prediction, sample_scores in zip(
+                features, predictions, scores, strict=True
+            )
+        ),
     )
 
+
+def evaluate_feature_ablation(
+    features: list[SurfaceFeatures],
+    *,
+    random_state: int = 42,
+    n_estimators: int = 300,
+) -> tuple[AblationResult, ...]:
+    """Measure cross-distance accuracy after removing each feature in turn."""
+    full_accuracy = evaluate_material_classifier(
+        features, random_state=random_state, n_estimators=n_estimators
+    ).accuracy
+    results = []
+    for removed_index, feature_name in enumerate(CLASSIFICATION_FEATURE_NAMES):
+        included = tuple(
+            index
+            for index in range(len(CLASSIFICATION_FEATURE_NAMES))
+            if index != removed_index
+        )
+        accuracy = evaluate_material_classifier(
+            features,
+            random_state=random_state,
+            n_estimators=n_estimators,
+            feature_indices=included,
+        ).accuracy
+        results.append(
+            AblationResult(
+                removed_feature=feature_name,
+                accuracy=accuracy,
+                change_from_full=accuracy - full_accuracy,
+            )
+        )
+    return tuple(results)
+
+
+def evaluate_distance_generalization(
+    features: list[SurfaceFeatures],
+    *,
+    random_state: int = 42,
+    n_estimators: int = 300,
+) -> DistanceGeneralization:
+    """Train at one standoff and evaluate at each different standoff."""
+    standoffs = tuple(sorted({item.standoff_cm for item in features}))
+    if len(standoffs) < 2:
+        raise ValueError("generalization evaluation requires multiple standoffs")
+    matrix = np.asarray([item.classification_vector() for item in features], dtype=float)
+    targets = np.asarray([item.material for item in features])
+    groups = np.asarray([item.standoff_cm for item in features])
+    accuracy = np.full((len(standoffs), len(standoffs)), np.nan, dtype=float)
+
+    for train_index, train_standoff in enumerate(standoffs):
+        classifier = RandomForestClassifier(
+            n_estimators=n_estimators,
+            max_depth=6,
+            min_samples_leaf=3,
+            class_weight="balanced",
+            random_state=random_state,
+        )
+        classifier.fit(matrix[groups == train_standoff], targets[groups == train_standoff])
+        for test_index, test_standoff in enumerate(standoffs):
+            if train_standoff == test_standoff:
+                continue
+            testing = groups == test_standoff
+            accuracy[train_index, test_index] = float(
+                np.mean(classifier.predict(matrix[testing]) == targets[testing])
+            )
+    return DistanceGeneralization(standoffs, accuracy)

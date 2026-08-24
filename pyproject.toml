@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lidar-perception"
-version = "1.1.0"
+version = "1.2.0"
 description = "Exploring surface material detection with a distance-only 2D LIDAR"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -13,6 +13,7 @@ authors = [{ name = "Abbe Sulayman" }]
 dependencies = [
     "matplotlib>=3.8",
     "numpy>=1.26",
+    "pillow>=10",
     "scikit-learn>=1.4",
 ]
 

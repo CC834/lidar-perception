@@ -1,11 +1,19 @@
 # Exploring Surface Material Detection with a Low-Cost 2D LIDAR
 
+[![CI](https://github.com/CC834/lidar-perception/actions/workflows/ci.yml/badge.svg)](https://github.com/CC834/lidar-perception/actions/workflows/ci.yml)
+
 Can a distance-only LIDAR distinguish cardboard, clothing, and glass?
 
 This project started from my curiosity about how different surfaces affect a low-cost YDLIDAR X2.
 I recorded repeated scans of three materials at several distances, measured their return behavior,
 and tested whether a classifier trained at some distances could recognize materials at a distance it
 had never seen.
+
+![Out-of-fold replay of recorded material scans](docs/images/material-replay.gif)
+
+The replay uses real recorded rotations. Each prediction is made by a model that excluded that
+rotation's entire standoff distance from training. The score bars are random-forest class votes, not
+calibrated confidence values.
 
 ![Surface-response measurements and evaluation](docs/images/material-study.png)
 
@@ -61,6 +69,19 @@ These measurements come from one setup and a small number of physical material s
 is evidence that useful surface-dependent behavior exists in this setup—not evidence of a
 production-ready material detector.
 
+## What drives the prediction?
+
+![Feature ablation and distance generalization](docs/images/model-diagnostics.png)
+
+Removing discontinuity rate reduced accuracy by 21.4 percentage points, while removing return rate
+reduced it by 19.8 points. Median absolute deviation and adjacent jitter were also useful. Removing
+plain range standard deviation slightly improved the result, suggesting that it overlaps with the
+more robust variation features or adds noise.
+
+The train-distance/test-distance matrix shows another important limitation: a model trained at only
+one distance generalizes poorly. The 57.5% result depends on training across more than one standoff,
+which is why all headline predictions use leave-one-distance-out evaluation.
+
 ## Run the study
 
 Python 3.10 or newer is required.
@@ -70,9 +91,9 @@ python -m venv .venv
 source .venv/bin/activate
 python -m pip install -e '.[dev]'
 
-lidar-perception materials \
+lidar-perception report \
   --data data/materials \
-  --output docs/images/material-study.png
+  --output-dir docs/images
 
 pytest
 ```
@@ -83,8 +104,9 @@ Expected summary:
 308 rotations, cross-distance accuracy 57.5%, majority baseline 33.4%
 ```
 
-The analysis is deterministic: the classifier has a fixed random seed, and the tests operate on the
-checked-in captures.
+That one command regenerates the static study, model diagnostics, and animated replay. The analysis
+is deterministic: the classifier has a fixed random seed, and the tests operate on the checked-in
+captures. GitHub Actions runs linting and all tests on Python 3.10 and 3.13 after every push.
 
 ## Perception and tracking extension
 
@@ -172,4 +194,3 @@ tracking through missing observations.
 ## License
 
 MIT
-
